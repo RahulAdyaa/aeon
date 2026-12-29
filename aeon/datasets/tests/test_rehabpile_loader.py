@@ -190,3 +190,31 @@ def test_load_rehab_pile_dataset_object_labels(mocker, tmp_path):
     np.save(fold_path / "y_train_fold0.npy", np.array([0, print], dtype=object))
     with pytest.raises(pickle.UnpicklingError, match="builtins.print"):
         load_rehab_pile_dataset("A_clf_B", extract_path=tmp_path)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, object])
+@pytest.mark.parametrize("n_cases", [1, 3])
+def test_load_rehab_pile_dataset_column_target(mocker, tmp_path, dtype, n_cases):
+    """Test regression targets stored as a single column are returned as 1D."""
+    mocker.patch(
+        "aeon.datasets.rehabpile_loader.load_rehab_pile_classification_datasets",
+        return_value=[],
+    )
+    mocker.patch(
+        "aeon.datasets.rehabpile_loader.load_rehab_pile_regression_datasets",
+        return_value=["A_reg_B"],
+    )
+    mocker.patch(
+        "aeon.datasets.rehabpile_loader.REHABPILE_FOLDS",
+        {"regression": {"A_reg_B": 1}},
+    )
+    fold_path = tmp_path / "regression" / "A_reg_B" / "0"
+    fold_path.mkdir(parents=True)
+    target = np.array([40.0, 42.5, 75.0])[:n_cases]
+    np.save(fold_path / "x_test_fold0.npy", np.zeros((n_cases, 2, 4)))
+    np.save(fold_path / "y_test_fold0.npy", target.reshape(-1, 1).astype(dtype))
+
+    _, y = load_rehab_pile_dataset("A_reg_B", split="test", extract_path=tmp_path)
+    assert y.shape == (n_cases,)
+    assert np.issubdtype(y.dtype, np.floating)
+    np.testing.assert_array_equal(y, target)

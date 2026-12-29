@@ -318,6 +318,9 @@ def load_rehab_pile_dataset(
 
     X = _load_rehabpile_npy(dataset_path_fold / files_to_load["X"])
     y = _load_rehabpile_npy(dataset_path_fold / files_to_load["y"])
+    # Some regression targets are stored as a single column of shape (n_cases, 1)
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y.ravel()
 
     if return_meta:
         meta_path = dataset_path_meta / "info.json"
