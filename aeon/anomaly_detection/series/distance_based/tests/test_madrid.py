@@ -211,3 +211,43 @@ def test_madrid_zero_score_ties():
     np.testing.assert_array_equal(result["locations"], [0, 0])
     assert result["best_interval"] == (0, 4)
     np.testing.assert_array_equal(detector.fit_predict(series), np.zeros(len(series)))
+
+
+def _left_discord_scores(series, length, split):
+    """Brute force length-normalised left matrix profile, zero before the split."""
+    windows = np.lib.stride_tricks.sliding_window_view(series, length)
+    mean = windows.mean(axis=1, keepdims=True)
+    windows = (windows - mean) / windows.std(axis=1, keepdims=True)
+    scores = np.zeros(len(windows))
+    for i in range(split, len(windows)):
+        distances = np.linalg.norm(windows[: i - length + 1] - windows[i], axis=1)
+        scores[i] = distances.min() / np.sqrt(length)
+    return scores
+
+
+@pytest.mark.parametrize(
+    "anomaly, seed",
+    [
+        # score seeded from a subsequence that runs past the end of the series
+        ((188, 200), 0),
+        # seeded location pruned, so another location was returned with its score
+        ((194, 200), 2),
+        # both, previously putting the highest pointwise score at a normal point
+        ((189, 200), 5),
+    ],
+)
+def test_madrid_matches_brute_force_near_series_end(anomaly, seed):
+    """Test scores and locations are exact when the anomaly is near the end."""
+    series = _make_series_with_anomaly(anomaly=anomaly, seed=seed)
+    ad = MADRID(min_length=8, max_length=20, train_test_split=40)
+    out = ad.predict_discords(series)
+
+    for i, length in enumerate(out["lengths"]):
+        exact = _left_discord_scores(series, int(length), 40)
+        location = out["locations"][i]
+        np.testing.assert_allclose(out["scores"][i], exact.max())
+        np.testing.assert_allclose(exact[location], exact.max())
+        np.testing.assert_allclose(out["discord_table"][i, location], exact.max())
+
+    # only subsequences that overlap the anomaly are scored
+    assert np.flatnonzero(ad.fit_predict(series)).min() > anomaly[0] - 20

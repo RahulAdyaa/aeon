@@ -265,31 +265,45 @@ class MADRID(BaseSeriesAnomalyDetector):
 
 
 @njit(cache=True)
+def _madrid_single_length(ts, split, discord_table, bsf, bsf_loc, m, p):
+    """Find the top discord of length ``m`` and store it in row ``p``.
+
+    ``bsf[p]`` can hold a score seeded from another length. DAMP can prune the seeded
+    location itself, because its distance to its nearest neighbour equals the seed. The
+    seeded location is therefore kept unless DAMP finds a larger score.
+    """
+    length = len(ts) - m + 1
+    root = np.sqrt(m)
+    seed = root * bsf[p]
+    a_mp_in = root * discord_table[p, :length].copy()
+    discord_score, left_mp = _damp(ts, m, split, a_mp_in, seed)
+    discord_table[p, :length] = left_mp / root
+    if discord_score > seed:
+        bsf[p] = discord_score / root
+        bsf_loc[p] = int(np.argmax(left_mp))
+    discord_table[p, bsf_loc[p]] = bsf[p]
+
+
+@njit(cache=True)
 def _madrid_warm_up(ts, split, discord_table, bsf, bsf_loc, m_set, done):
     n = len(ts)
     n_lengths = len(m_set)
     warmup_pointers = np.array([n_lengths // 2, 0, n_lengths - 1])
     for pointer in warmup_pointers:
-        m_w = m_set[pointer]
-        length = n - m_w + 1
-        root = np.sqrt(m_w)
-        a_mp_in = root * discord_table[pointer, :length].copy()
-        discord_score, left_mp = _damp(ts, m_w, split, a_mp_in, root * bsf[pointer])
-        bsf[pointer] = discord_score / root
-        discord_table[pointer, :length] = left_mp / root
-        loc = int(np.argmax(left_mp))
-        bsf_loc[pointer] = loc
+        _madrid_single_length(
+            ts, split, discord_table, bsf, bsf_loc, m_set[pointer], pointer
+        )
+        loc = bsf_loc[pointer]
         done[pointer] = True
 
         for p in range(n_lengths):
             if done[p]:
                 continue
             m = m_set[p]
-            q_end = min(loc + m, n)
-            q_len = q_end - loc
-            if loc < m or q_len < 4:
+            # there is no subsequence of length m at loc if it ends after the series
+            if loc < m or loc + m > n:
                 continue
-            score = np.nanmin(_mass(ts[:loc], ts[loc:q_end])) / np.sqrt(m)
+            score = np.nanmin(_mass(ts[:loc], ts[loc : loc + m])) / np.sqrt(m)
             discord_table[p, loc] = score
             if bsf[p] < score:
                 bsf[p] = score
@@ -299,18 +313,10 @@ def _madrid_warm_up(ts, split, discord_table, bsf, bsf_loc, m_set, done):
 
 @njit(cache=True)
 def _madrid_main(ts, split, discord_table, bsf, bsf_loc, m_set, done):
-    n = len(ts)
     for p in range(len(m_set)):
         if done[p]:
             continue
-        m = m_set[p]
-        length = n - m + 1
-        root = np.sqrt(m)
-        a_mp_in = root * discord_table[p, :length].copy()
-        discord_score, left_mp = _damp(ts, m, split, a_mp_in, root * bsf[p])
-        discord_table[p, :length] = left_mp / root
-        bsf_loc[p] = int(np.argmax(left_mp))
-        bsf[p] = discord_score / root
+        _madrid_single_length(ts, split, discord_table, bsf, bsf_loc, m_set[p], p)
         done[p] = True
     return discord_table, bsf, bsf_loc, done
 
